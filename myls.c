@@ -10,6 +10,7 @@
 #include<errno.h>
 #include<stdint.h>
 #include<unistd.h>
+#include<sys/ioctl.h>
 typedef struct 
 {
     int show_all;
@@ -147,6 +148,15 @@ int listori(const char *s,options *opt)
             printf("total %lld\n",(total+1)/2);
         }
         int color=isatty(STDOUT_FILENO);
+        int terminal_width=80;
+        if(color)
+        {
+            struct winsize ws;
+            if(ioctl(STDOUT_FILENO,TIOCGWINSZ,&ws)==0&&ws.ws_col>0)
+            {
+                terminal_width=ws.ws_col;
+            }
+        }
         int size_width=1;
         if(opt->long_format)
         {
@@ -188,7 +198,7 @@ int listori(const char *s,options *opt)
                 char id_buf[32];
                 if(pw!=NULL)
                 {
-                    len1=strlen(files[i].name);
+                    len1=strlen(pw->pw_name);
                 }
                 else
                 {
@@ -197,7 +207,7 @@ int listori(const char *s,options *opt)
                 }
                 if(gr!=NULL)
                 {
-                    len2=strlen(files[i].name);
+                    len2=strlen(gr->gr_name);
                 }
                 else
                 {
@@ -240,6 +250,117 @@ int listori(const char *s,options *opt)
             }
         
         }
+        if(color&&!opt->long_format)
+        {
+            int extra_width=0;
+            if(opt->show_blocks)
+            {
+                extra_width+=block_width+1;
+            }
+            if(opt->show_inode)
+            {
+                extra_width+=inode_width+1;
+            }
+            int max_col=(terminal_width+2)/(extra_width+3);
+            if(max_col>count)
+            {
+                max_col=count;
+            }
+            if(max_col==0)
+            {
+                max_col=1;
+            }
+            int * col_width=malloc(max_col*sizeof(*col_width));
+            if(col_width==NULL)
+            {
+                perror("malloc");
+                failed=1;
+            }
+            else
+          {
+            int cols=max_col;
+            int rows=0;
+            while(1)
+            {
+                rows=(count+cols-1)/cols;
+                int total_width=2*(cols-1);
+                for(int col=0;col<cols;col++)
+                {
+                    int name_width=1;
+                    for(int row=0;row<rows;row++)
+                    {
+                        int num=(col*rows)+row;
+                        if(num>=count)
+                        {
+                            continue;
+                        }
+                        int j=(opt->reverse ? count-1-num : num);
+                        int len=strlen(files[j].name);
+                        if(len>name_width)
+                        {
+                            name_width=len;
+                        }
+                    }
+                    col_width[col]=name_width+extra_width;
+                    total_width+=col_width[col];
+                }
+                if(total_width<=terminal_width||cols==1)
+                {
+                    break;
+                }
+                cols--;
+            }
+            for(int row=0;row<rows;row++)
+            {
+                for(int col=0;col<cols;col++)
+                {
+                    int num=col*rows+row;
+                    if(num>=count)
+                    {
+                        continue;
+                    }
+                    int j=opt->reverse ? count-1-num : num;
+                    struct stat st=files[j].st;
+                    char * name=files[j].name;
+                    int out_width=0;
+                    if(opt->show_blocks)
+                    {
+                        printf("%*lld ",block_width,((long long)st.st_blocks+1)/2);
+                        out_width+=block_width+1;
+                    }
+                    if(opt->show_inode)
+                    {
+                        printf("%*lu ",inode_width,(unsigned long)st.st_ino);
+                        out_width+=inode_width+1;
+                    }
+                    if(S_ISDIR(st.st_mode))
+                    {
+                        printf("\033[1;34m");
+                    }
+                    else if(S_ISLNK(st.st_mode))
+                    {
+                        printf("\033[1;36m");
+                    }
+                    else if(st.st_mode&(S_IXUSR|S_IXGRP|S_IXOTH))
+                    {
+                        printf("\033[1;32m");
+                    }
+                    printf("%s",name);
+                    printf("\033[0m");
+                    out_width+=strlen(name);
+                    if(col+1<cols&&(col+1)*rows+row<count)
+                    {
+                        int space=col_width[col]-out_width+2;
+                        printf("%*s",space,"");
+                    }
+                }
+                printf("\n");
+            }
+            free(col_width);
+          }
+        }
+        else
+        {
         for(size_t i=0;i<count;i++)
         {
             size_t j=(opt->reverse ? count-1-i : i);
@@ -328,6 +449,7 @@ int listori(const char *s,options *opt)
                 printf("\033[0m");
             }
             printf("\n");
+        }
         }
     }
     if(!failed&&opt->recursive)
