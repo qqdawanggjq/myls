@@ -261,7 +261,7 @@ int listori(const char *s,options *opt)
             {
                 extra_width+=inode_width+1;
             }
-            int max_col=(terminal_width+2)/(extra_width+3);
+            size_t max_col=(terminal_width+2)/(extra_width+3);
             if(max_col>count)
             {
                 max_col=count;
@@ -278,8 +278,8 @@ int listori(const char *s,options *opt)
             }
             else
           {
-            int cols=max_col;
-            int rows=0;
+            size_t cols=max_col;
+            size_t rows=0;
             while(1)
             {
                 rows=(count+cols-1)/cols;
