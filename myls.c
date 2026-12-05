@@ -96,6 +96,12 @@ int cmp_time(const void * p1,const void * p2)
     }
     return strcoll(a->name,b->name);
 }
+int cmp_path(const void * x,const void * y)
+{
+    const char * a=*(const char * const *)x;
+    const char * b=*(const char * const *)y;
+    return strcoll(a,b);
+}
 int listori(const char *s,options *opt)
 {
     DIR*dir=opendir(s);
@@ -512,6 +518,11 @@ int listori(const char *s,options *opt)
         }
         }
     }
+    if(closedir(dir)==-1)
+    {
+        perror(s);
+        failed=1;
+    }
     if(!failed&&opt->recursive)
     {
         for(size_t i=0;i<count;i++)
@@ -607,18 +618,23 @@ int main(int argc,char* argv[])
     {
         return listori(".",&opt);
     }
+    if(path_count>1)
+    {
+        qsort(paths,path_count,sizeof(*paths),cmp_path);
+    }
     int failed=0;
     for(int i=0;i<path_count;i++)
     {
+        int j=opt.reverse ? path_count-1-i : i;
         if(i>0)
         {
             printf("\n");
         }
         if(path_count>1&&!opt.recursive)
         {
-            printf("%s:\n",paths[i]);
+            printf("%s:\n",paths[j]);
         }
-        if(listori(paths[i],&opt)!=0)
+        if(listori(paths[j],&opt)!=0)
         {
             failed=1;
         }
