@@ -1,3 +1,5 @@
+#define _XOPEN_SOURCE 700
+#include<wchar.h>
 #include<stdio.h>
 #include<string.h>
 #include<stdlib.h>
@@ -11,6 +13,8 @@
 #include<stdint.h>
 #include<unistd.h>
 #include<sys/ioctl.h>
+#include<locale.h>
+#include<limits.h>
 typedef struct 
 {
     int show_all;
@@ -26,11 +30,49 @@ typedef struct
     char* name;
     struct stat st;
 }fileinfo;
+int is_compress(const char * name)
+{
+    const char * p=strrchr(name,'.');
+    if(p==NULL)
+    {
+        return 0;
+    }
+    return (strcmp(p,".zip")==0||strcmp(p,".gz")==0
+    ||strcmp(p,".tar")==0||strcmp(p,".rar")==0
+    
+    ||strcmp(p,".7z")==0||strcmp(p,".xz")==0
+    ||strcmp(p,".bz2")==0);
+}
+int display_width(const char *name)//太难了
+{
+    int width=0;
+    mbstate_t state={0};
+
+    while(*name!='\0')
+    {
+        wchar_t wc;
+        size_t n=mbrtowc(&wc,name,MB_CUR_MAX,&state);
+
+        if(n==(size_t)-1||n==(size_t)-2)
+        {
+            width++;
+            name++;
+            memset(&state,0,sizeof(state));
+            continue;
+        }
+
+        int w=wcwidth(wc);
+        width+=(w<0?1:w);
+        name+=n;
+    }
+
+    return width;
+}
 int cmp_name(const void * p1,const void * p2)
 {
     const fileinfo * a=p1;
     const fileinfo * b=p2;
-    return strcmp(a->name,b->name);
+    return strcoll(a->name,b->name);
 }
 int cmp_time(const void * p1,const void * p2)
 {
@@ -52,7 +94,7 @@ int cmp_time(const void * p1,const void * p2)
     {
         return 1;
     }
-    return strcmp(a->name,b->name);
+    return strcoll(a->name,b->name);
 }
 int listori(const char *s,options *opt)
 {
@@ -115,11 +157,6 @@ int listori(const char *s,options *opt)
         strcpy(files[count].name,entry->d_name);
         files[count].st=st;
         count++;
-    }
-    if(closedir(dir)==-1)
-    {
-        perror(s);
-        failed=1;
     }
     if(!failed&&count>1)
     {
@@ -261,7 +298,7 @@ int listori(const char *s,options *opt)
             {
                 extra_width+=inode_width+1;
             }
-            size_t max_col=(terminal_width+2)/(extra_width+3);
+            size_t max_col=(terminal_width+3)/(extra_width+4);
             if(max_col>count)
             {
                 max_col=count;
@@ -283,7 +320,7 @@ int listori(const char *s,options *opt)
             while(1)
             {
                 rows=(count+cols-1)/cols;
-                int total_width=2*(cols-1);
+                int total_width=3*(cols-1);
                 for(int col=0;col<cols;col++)
                 {
                     int name_width=1;
@@ -295,7 +332,7 @@ int listori(const char *s,options *opt)
                             continue;
                         }
                         int j=(opt->reverse ? count-1-num : num);
-                        int len=strlen(files[j].name);
+                        int len=display_width(files[j].name);
                         if(len>name_width)
                         {
                             name_width=len;
@@ -323,15 +360,15 @@ int listori(const char *s,options *opt)
                     struct stat st=files[j].st;
                     char * name=files[j].name;
                     int out_width=0;
-                    if(opt->show_blocks)
-                    {
-                        printf("%*lld ",block_width,((long long)st.st_blocks+1)/2);
-                        out_width+=block_width+1;
-                    }
                     if(opt->show_inode)
                     {
                         printf("%*lu ",inode_width,(unsigned long)st.st_ino);
                         out_width+=inode_width+1;
+                    }
+                    if(opt->show_blocks)
+                    {
+                        printf("%*lld ",block_width,((long long)st.st_blocks+1)/2);
+                        out_width+=block_width+1;
                     }
                     if(S_ISDIR(st.st_mode))
                     {
@@ -345,12 +382,16 @@ int listori(const char *s,options *opt)
                     {
                         printf("\033[1;32m");
                     }
+                    else if(S_ISREG(st.st_mode)&&is_compress(name))
+                    {
+                        printf("\033[1;31m");
+                    }
                     printf("%s",name);
                     printf("\033[0m");
-                    out_width+=strlen(name);
+                    out_width+=display_width(name);
                     if(col+1<cols&&(col+1)*rows+row<count)
                     {
-                        int space=col_width[col]-out_width+2;
+                        int space=col_width[col]-out_width+3;
                         printf("%*s",space,"");
                     }
                 }
@@ -366,13 +407,13 @@ int listori(const char *s,options *opt)
             size_t j=(opt->reverse ? count-1-i : i);
             struct stat st=files[j].st;
             const char * name=files[j].name;
-            if(opt->show_blocks)
-            {
-            printf("%*lld ",block_width,((long long)st.st_blocks+1)/2);
-            }
             if(opt->show_inode)
             {
             printf("%*lu ",inode_width,(unsigned long)st.st_ino);
+            }
+            if(opt->show_blocks)
+            {
+            printf("%*lld ",block_width,((long long)st.st_blocks+1)/2);
             }
             if(opt->long_format)
             {
@@ -442,11 +483,30 @@ int listori(const char *s,options *opt)
                 {
                     printf("\033[1;32m");
                 }
+                else if(S_ISREG(st.st_mode)&&is_compress(name))
+                {
+                    printf("\033[1;31m");
+                }
             }
             printf("%s",name);
             if(color)
             {
                 printf("\033[0m");
+            }
+            if(opt->long_format&&S_ISLNK(st.st_mode))
+            {
+                char aim[PATH_MAX+1];
+                ssize_t num=readlinkat(dirfd(dir),name,aim,sizeof(aim)-1);
+                if(num==-1)
+                {
+                    perror(name);
+                    errored=1;
+                }
+                else
+                {
+                    aim[num]='\0';
+                    printf(" -> %s",aim);
+                }
             }
             printf("\n");
         }
@@ -500,13 +560,15 @@ int listori(const char *s,options *opt)
 }
 int main(int argc,char* argv[])
 {
+    setlocale(LC_ALL,"");
     options opt={0};
-    const char* path=".";
+    const char * paths[argc];
+    int path_count =0;
     for(int i=1;i<argc;i++)
     {
         if(argv[i][0]!='-')
         {
-            path=argv[i];
+            paths[path_count++]=argv[i];
             continue;
         }
         for(int j=1;argv[i][j]!='\0';j++)
@@ -541,5 +603,25 @@ int main(int argc,char* argv[])
             }
         }
     }
-    return listori(path,&opt);
+    if(path_count==0)
+    {
+        return listori(".",&opt);
+    }
+    int failed=0;
+    for(int i=0;i<path_count;i++)
+    {
+        if(i>0)
+        {
+            printf("\n");
+        }
+        if(path_count>1&&!opt.recursive)
+        {
+            printf("%s:\n",paths[i]);
+        }
+        if(listori(paths[i],&opt)!=0)
+        {
+            failed=1;
+        }
+    }
+    return failed;
 }
